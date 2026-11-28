@@ -57,7 +57,6 @@ Food also falls faster at scores 5, 15 and 25.
 | `tools/leaderboard_screens.py` | One-off script that added the rest of the alphabet and built the initials and top 10 screens. |
 | `tools/screens.py` | One-off script that added the logo and GAME OVER art and built the title and game-over nametables. |
 | `tools/hud_tiles.py`, `tools/screens.py`, `tools/leaderboard_screens.py` note | These one-off scripts were run before the glyphs were reordered, so their tile numbers are out of date. Don't rerun them. |
-| `backup/` | Copies of files from before each larger change. |
 
 > **Makefile note:** the Makefile still has a rule that runs `ino2chr.py`, and its `clean` target deletes `chr/tiles.chr`. The converter's guard makes that rule harmless. But if `tiles.chr` is ever deleted, the build stops and asks you to restore it from `tiles.bin`. It's safest to remove those 3 lines from the Makefile and drop `chr/*` from `clean`.
 
