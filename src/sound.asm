@@ -52,13 +52,17 @@ SONG_TITLE = 0
 SONG_GAME  = 1
 
 .segment "ZEROPAGE"
-sfx_ptr:      .res 2        ; next frame of the playing effect
-sfx_ch:       .res 1        ; 0 = square 2, 1 = noise
-sfx_on:       .res 1
-sfx_hi:       .res 1        ; last value written to the HI register (rewriting
-                            ; it restarts the waveform and clicks, so we skip
-                            ; it when it hasn't changed)
+; Two independent effect slots: slot 0 = square 2, slot 1 = noise. An
+; effect goes to the slot of its channel, so a square effect (catch, miss...)
+; and a noise effect (hit, explosion) can play at the same time.
+sfx_ptr:      .res 4        ; next step: slot 0 at +0, slot 1 at +2
+sfx_on:       .res 2        ; per slot: 1 = playing
+sfx_hi:       .res 2        ; per slot: last value written to the HI register
+                            ; (rewriting it restarts the waveform and clicks,
+                            ; so we skip it when it hasn't changed)
 snd_tmp:      .res 1
+snd_y:        .res 1
+ptr2:         .res 2        ; scratch pointer for the effect being read
 mus_ptr:      .res 4        ; next note: square 1 (+0), triangle (+2)
 mus_start:    .res 4        ; start of each channel's loop
 mus_timer:    .res 4        ; frames left on the current note (+0 and +2 used)
@@ -96,47 +100,70 @@ sound_update:
 
 ; =============================================================================
 ; SOUND EFFECTS
-; Data format (sfx_data): first byte = channel (0 square 2, 1 noise), then
-; one 3-byte step per frame: VOL, LO, HI register values, ending with $FF.
+; Data format: first byte = channel (0 square 2, 1 noise), then one 3-byte
+; step per frame: VOL, LO, HI register values, ending with $FF.
 ;   square VOL: $B0 + volume (50% duty, constant volume)
 ;   square LO/HI: the note's period (see note_lo/note_hi below), HI | $08
 ;   noise  VOL: $30 + volume, LO: pitch 0-15 (higher = lower), HI: $08
-; A new effect replaces the one playing.
+; Each channel has its own slot. A new effect replaces only the one playing
+; on the same channel; the other channel keeps going.
 ; =============================================================================
 
 ; sfx_play: start effect A. Keeps X and Y.
 sfx_play:
     stx snd_tmp
+    sty snd_y
     asl a
-    tax
-    lda sfx_table, x
-    sta sfx_ptr
-    lda sfx_table+1, x
-    sta sfx_ptr+1
-    ldx #0
-    lda (sfx_ptr, x)        ; channel byte ((zp,x) with X = 0 = plain pointer)
-    sta sfx_ch
-    inc sfx_ptr             ; step past it (16-bit +1)
-    bne :+
-    inc sfx_ptr+1
-:   lda #1
-    sta sfx_on
+    tay
+    lda sfx_table, y        ; ptr to the effect's data
+    sta ptr2
+    lda sfx_table+1, y
+    sta ptr2+1
+    ldy #0
+    lda (ptr2), y           ; channel byte: 0 or 1
+    asl a
+    tax                     ; X = slot * 2 (index into sfx_ptr)
+    lda ptr2                ; slot pointer = data + 1 (past the channel byte)
+    clc
+    adc #1
+    sta sfx_ptr, x
+    lda ptr2+1
+    adc #0
+    sta sfx_ptr+1, x
+    txa
+    lsr a
+    tax                     ; X = slot
+    lda #1
+    sta sfx_on, x
     lda #$FF
-    sta sfx_hi
+    sta sfx_hi, x
     ldx snd_tmp
+    ldy snd_y
     rts
 
+; sfx_update: advance both slots one frame.
 sfx_update:
-    lda sfx_on
+    ldx #0                  ; slot 0: square 2
+    jsr @slot
+    ldx #1                  ; slot 1: noise
+@slot:
+    lda sfx_on, x
     beq @done
+    txa
+    asl a
+    tay                     ; Y = pointer offset (slot * 2)
+    lda sfx_ptr, y
+    sta ptr2
+    lda sfx_ptr+1, y
+    sta ptr2+1
     ldy #0
-    lda (sfx_ptr), y        ; VOL, or $FF = finished
+    lda (ptr2), y           ; VOL, or $FF = finished
     cmp #$FF
     bne @step
-    lda #0
-    sta sfx_on
-    lda #$30                ; silence the channel
-    ldx sfx_ch
+    lda #0                  ; finished: stop and silence this channel
+    sta sfx_on, x
+    lda #$30
+    cpx #0
     bne :+
     sta SQ2_VOL
     rts
@@ -144,37 +171,42 @@ sfx_update:
 @done:
     rts
 @step:
-    ldx sfx_ch
+    cpx #0
     bne @noise
     sta SQ2_VOL
     iny
-    lda (sfx_ptr), y
+    lda (ptr2), y
     sta SQ2_LO
     iny
-    lda (sfx_ptr), y
-    cmp sfx_hi
+    lda (ptr2), y
+    cmp sfx_hi, x
     beq @advance
-    sta sfx_hi
+    sta sfx_hi, x
     sta SQ2_HI
     jmp @advance
 @noise:
     sta NOISE_VOL
     iny
-    lda (sfx_ptr), y
+    lda (ptr2), y
     sta NOISE_LO
     iny
-    lda (sfx_ptr), y
-    cmp sfx_hi
+    lda (ptr2), y
+    cmp sfx_hi, x
     beq @advance
-    sta sfx_hi
+    sta sfx_hi, x
     sta NOISE_HI
 @advance:
-    lda sfx_ptr             ; next step (+3)
+    txa                     ; slot pointer += 3
+    asl a
+    tay
+    lda sfx_ptr, y
     clc
     adc #3
-    sta sfx_ptr
+    sta sfx_ptr, y
     bcc :+
-    inc sfx_ptr+1
+    lda sfx_ptr+1, y
+    adc #0                  ; (carry is set here: +1)
+    sta sfx_ptr+1, y
 :   rts
 
 ; =============================================================================
